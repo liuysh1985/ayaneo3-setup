@@ -45,7 +45,7 @@ For the full pipeline (frozen install -> typecheck -> build -> zip -> artifact c
 the repo-level CI script instead of running these by hand:
 
 ```bash
-../../scripts/ci-build.sh --plugin system-management --clean
+../../scripts/ci-build.sh --plugin ayaneo3-system-management --clean
 ```
 
 It writes `out/Ayaneo3-System-Management-v<version>.zip`, the layout the plugin store
@@ -72,7 +72,7 @@ the shape `node_modules` + `pnpm-lock.yaml` have for the frontend.
 ```bash
 # Pin an exact version, then let the CI script vendor it into py_modules/ and the zip
 echo 'PyYAML==6.0.3' >> py_modules/requirements.txt
-../../scripts/ci-build.sh --plugin system-management
+../../scripts/ci-build.sh --plugin ayaneo3-system-management
 ```
 
 Pure-Python pins work as-is. Binary wheels must match the interpreter the loader bundles
@@ -82,7 +82,7 @@ environment variables and the script targets pip accordingly (here, on macOS, it
 
 ```bash
 DECKY_PYTHON_VERSION=3.14 DECKY_PYTHON_PLATFORM=manylinux_2_28_x86_64 \
-  ../../scripts/ci-build.sh --plugin system-management
+  ../../scripts/ci-build.sh --plugin ayaneo3-system-management
 ```
 
 `ci-build.sh` fails loudly when deps are pinned but `py_modules/` was not filled or the zip

@@ -5,11 +5,11 @@
 A reproducible setup guide for turning an Ayaneo 3 handheld PC into a versatile
 device (gaming + development). The repo is mostly documentation: curated, minimal
 shell snippets that are re-run whenever the handheld is flashed from scratch.
-It also holds Decky Loader plugins under `decky-modules/`.
+It also holds Decky Loader plugins under `decky-plugins/`.
 
 The repo root has no build system — the top-level docs are the deliverable. Each
-plugin under `decky-modules/` is a self-contained pnpm project with its own
-build; see [Decky Modules](#decky-modules). Do not add tooling to the repo root
+plugin under `decky-plugins/` is a self-contained pnpm project with its own
+build; see [Decky Plugins](#decky-plugins). Do not add tooling to the repo root
 unless explicitly asked.
 
 ## Repository Layout
@@ -19,8 +19,8 @@ README.md              # One-line project description
 os-anatase-setup.md    # OS choice + base system setup
 gaming.md              # Decky Loader, emulators, remote play, tools
 development.md         # Developer tooling on the handheld
-decky-modules/         # One directory per Decky plugin
-  system-management/   # Manage local services/scripts, monitor docker
+decky-plugins/         # One directory per Decky plugin
+  ayaneo3-system-management/   # Manage local services/scripts, monitor docker
 ```
 
 ## Conventions for Setup Docs
@@ -48,9 +48,9 @@ decky-modules/         # One directory per Decky plugin
 - Network may require a proxy (`HTTPS_PROXY`) and Chinese mirrors (e.g. the SJTU
   flathub mirror in `os-anatase-setup.md`). Keep those lines; they are intentional.
 
-## Decky Modules
+## Decky Plugins
 
-Each plugin in `decky-modules/<plugin-name>/` is a standalone Decky Loader plugin
+Each plugin in `decky-plugins/<plugin-name>/` is a standalone Decky Loader plugin
 built from the `main` branch of
 [decky-plugin-template](https://github.com/SteamDeckHomebrew/decky-plugin-template)
 (TypeScript/rollup frontend + Python backend). The template's `v2` branch is the
@@ -89,7 +89,7 @@ stale `decky-frontend-lib` 3.x line — ignore it.
   input into a shell.
 - Frontend code can only be verified by building here; behaviour must be checked
   on the handheld by deploying to `/home/deck/homebrew/plugins/` and restarting
-  `plugin_loader` (commands in the module README).
+  `plugin_loader` (commands in the plugin README).
 
 ## Dev Scripts
 
@@ -117,7 +117,7 @@ scripts/ci-build.sh --clean         # frozen install -> py deps -> typecheck -> 
 - Decide with `if/fi`, not `[[ ... ]] && cmd`, so a false test can never leak a non-zero
   status into `set -e`. `scripts/common.sh` states these rules.
 - pnpm is installed through npm, never brew, so the version stays on major 9.
-- Artifacts go to `decky-modules/<plugin>/out/` (git-ignored). `ci-build.sh` verifies the zip
+- Artifacts go to `decky-plugins/<plugin>/out/` (git-ignored). `ci-build.sh` verifies the zip
   holds `dist/index.js`, `main.py`, `plugin.json`, `package.json`, `README.md`, `LICENSE`;
   the store rejects zips missing them.
 - `ci-build.sh` must keep failing loudly. Verified failure paths: type errors, lockfile

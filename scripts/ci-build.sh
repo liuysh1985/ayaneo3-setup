@@ -4,7 +4,7 @@
 #
 #   scripts/ci-build.sh [--plugin NAME] [--all] [--clean] [--skip-install] [--decky-cli] [-h]
 #
-#   --plugin        build one plugin under decky-modules/
+#   --plugin        build one plugin under decky-plugins/
 #   --all           build every plugin found (the default when no --plugin is given)
 #   --clean         remove dist/ and out/ before building
 #   --skip-install  reuse node_modules (still fails if they are absent)
@@ -19,7 +19,7 @@
 #                           linux wheels for binary deps in py_modules/. Both must be
 #                           set together. Pure-Python pins need neither.
 #
-# Artifacts land in decky-modules/<plugin>/out/, which is git-ignored. The exit status is
+# Artifacts land in decky-plugins/<plugin>/out/, which is git-ignored. The exit status is
 # non-zero if any plugin fails to build, package, or pass the artifact layout check.
 
 set -euo pipefail
@@ -126,7 +126,7 @@ install_py_deps() {
 
 plugin_list=()
 if [[ -n "$ONLY_PLUGIN" ]]; then
-	plugin_list=("$MODULES_DIR/$ONLY_PLUGIN")
+	plugin_list=("$PLUGINS_DIR/$ONLY_PLUGIN")
 	if [[ ! -f "${plugin_list[0]}/plugin.json" ]]; then
 		die "no plugin.json in ${plugin_list[0]}"
 	fi
@@ -136,7 +136,7 @@ else
 	done < <(list_plugins)
 fi
 if [[ ${#plugin_list[@]} -eq 0 ]]; then
-	die "no plugins found under $MODULES_DIR"
+	die "no plugins found under $PLUGINS_DIR"
 fi
 
 BUILT=()

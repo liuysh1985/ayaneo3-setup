@@ -9,7 +9,7 @@
 #   --yes        install without prompting
 #   --with-cli   also download the decky CLI into the plugin's cli/ dir (needs docker or podman)
 #   --cn         install pnpm through the npmmirror registry instead of the default one
-#   --plugin     limit --with-cli to one plugin under decky-modules/
+#   --plugin     limit --with-cli to one plugin under decky-plugins/
 #
 # Environment:
 #   HTTPS_PROXY           honoured as-is by curl, npm and pnpm
@@ -220,7 +220,7 @@ if [[ $WITH_CLI -eq 1 ]]; then
 	cli_url="https://github.com/SteamDeckHomebrew/cli/releases/latest/download/$cli_binary"
 
 	if [[ -n "$ONLY_PLUGIN" ]]; then
-		plugin_list=("$MODULES_DIR/$ONLY_PLUGIN")
+		plugin_list=("$PLUGINS_DIR/$ONLY_PLUGIN")
 		if [[ ! -d "${plugin_list[0]}" ]]; then
 			die "no such plugin: ${plugin_list[0]}"
 		fi
@@ -231,7 +231,7 @@ if [[ $WITH_CLI -eq 1 ]]; then
 		done < <(list_plugins)
 	fi
 	if [[ ${#plugin_list[@]} -eq 0 ]]; then
-		die "no plugins found under $MODULES_DIR"
+		die "no plugins found under $PLUGINS_DIR"
 	fi
 
 	for p in "${plugin_list[@]}"; do
@@ -257,9 +257,9 @@ fi
 
 # --- next steps ------------------------------------------------------------------
 step "Next steps"
-log "    1. cd decky-modules/<plugin> && pnpm install"
+log "    1. cd decky-plugins/<plugin> && pnpm install"
 log "    2. scripts/ci-build.sh          (typecheck + build + package a zip)"
-log "    3. Deploy to the handheld: see decky-modules/<plugin>/README.md"
+log "    3. Deploy to the handheld: see decky-plugins/<plugin>/README.md"
 if on_handheld; then
 	note "On the handheld: enable sshd for remote deploys -> sudo systemctl enable --now sshd"
 else

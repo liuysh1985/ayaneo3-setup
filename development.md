@@ -12,7 +12,7 @@ curl -fsSL https://opencode.ai/v2/install | bash
 git clone <this-repo> && cd <this-repo>
 ./scripts/dev-setup.sh
 
-# Build, typecheck and package every plugin into decky-modules/<plugin>/out/
+# Build, typecheck and package every plugin into decky-plugins/<plugin>/out/
 ./scripts/ci-build.sh --clean
 
 # Optional container-packaged zips (--decky-cli): Anatase ships podman, and the decky

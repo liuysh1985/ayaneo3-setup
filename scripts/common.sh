@@ -15,7 +15,7 @@
 #     into a variable and match with a here-string instead.
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODULES_DIR="$REPO_ROOT/decky-modules"
+PLUGINS_DIR="$REPO_ROOT/decky-plugins"
 
 # Decky's own build/deploy pipeline expects pnpm v9; other majors break store CI.
 PNPM_MAJOR=9
@@ -172,9 +172,9 @@ has_files() {
 	return 1
 }
 
-# One line per plugin directory under decky-modules/, identified by having a plugin.json.
+# One line per plugin directory under decky-plugins/, identified by having a plugin.json.
 list_plugins() {
-	for _dir in "$MODULES_DIR"/*/; do
+	for _dir in "$PLUGINS_DIR"/*/; do
 		if [[ -f "${_dir}plugin.json" ]]; then
 			printf '%s\n' "${_dir%/}"
 		fi
