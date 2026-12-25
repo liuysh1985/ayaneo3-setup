@@ -8,7 +8,12 @@
 #   --all           build every plugin found (the default when no --plugin is given)
 #   --clean         remove dist/ and out/ before building
 #   --skip-install  reuse node_modules (still fails if they are absent)
-#   --decky-cli     package with the decky CLI + Docker instead of the local packager
+#   --decky-cli     package with the decky CLI in a container instead of the local packager
+#
+# Environment:
+#   DECKY_CONTAINER_ENGINE  force "docker" or "podman" for --decky-cli; by default the
+#                           first engine that answers 'ps' is used. podman needs no
+#                           podman.socket, because the CLI shells out to the engine.
 #
 # Artifacts land in decky-modules/<plugin>/out/, which is git-ignored. The exit status is
 # non-zero if any plugin fails to build, package, or pass the artifact layout check.
@@ -32,7 +37,7 @@ while [[ $# -gt 0 ]]; do
 	--clean) DO_CLEAN=1 ;;
 	--skip-install) SKIP_INSTALL=1 ;;
 	--decky-cli) USE_DECKY_CLI=1 ;;
-	-h | --help) sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h | --help) usage_from_header "${BASH_SOURCE[0]}"; exit 0 ;;
 	*) die "unknown argument: $1 (see --help)" ;;
 	esac
 	shift
@@ -168,12 +173,15 @@ for plugin in "${plugin_list[@]}"; do
 			FAILED+=("$name")
 			continue
 		fi
-		if ! docker info >/dev/null 2>&1; then
-			err "the decky CLI needs a running Docker daemon"
+		if ! detect_container_engine; then
+			err "$CONTAINER_REASON (install one, or drop --decky-cli to use the local packager)"
 			FAILED+=("$name")
 			continue
 		fi
-		if ! cli/decky plugin build "$plugin"; then
+		log "    engine: $CONTAINER_CLI"
+		# --engine is explicit because the CLI defaults to docker; --output-path keeps the
+		# zip inside the plugin even if the CLI's default ever changes.
+		if ! cli/decky plugin build --engine "$CONTAINER_CLI" --output-path "$plugin/out" "$plugin"; then
 			err "decky CLI build failed"
 			FAILED+=("$name")
 			continue
@@ -197,22 +205,60 @@ for plugin in "${plugin_list[@]}"; do
 
 	log "    artifact: ${artifact#"$REPO_ROOT/"}"
 
-	# The store rejects zips missing any of these; catch it here, not at submission.
 	# The listing is captured once: piping zip_list into `grep -q` would let grep exit at
 	# the first match, SIGPIPE the listing command, and make pipefail report a false miss.
 	entries="$(zip_list "$artifact")"
+	first_line="${entries%%$'\n'*}"
+
+	# Decky unpacks the zip into a directory named after the plugin, but each packager picks
+	# its own name: the local one uses "Ayaneo3-System-Management", the decky CLI uses the
+	# raw plugin.json name ("Ayaneo3 System Management"). So read the root from the zip, never assume it.
+	top="${first_line%%/*}"
+	if [[ "$first_line" != */* || -z "$top" ]]; then
+		err "$artifact has no single top-level directory; Decky cannot install it"
+		FAILED+=("$name")
+		continue
+	fi
+	log "    artifact root: $top"
+
 	missing=()
-	for req in "$pkg_name/dist/index.js" "$pkg_name/plugin.json" "$pkg_name/package.json" \
-		"$pkg_name/main.py" "$pkg_name/README.md" "$pkg_name/LICENSE"; do
+	for req in "$top/dist/index.js" "$top/plugin.json" "$top/package.json"; do
 		if ! grep -qx -- "$req" <<<"$entries"; then
 			missing+=("$req")
 		fi
 	done
+	if [[ -f "$plugin/main.py" ]] && ! grep -qx -- "$top/main.py" <<<"$entries"; then
+		missing+=("$top/main.py")
+	fi
 	if [[ ${#missing[@]} -gt 0 ]]; then
 		err "artifact is missing: ${missing[*]}"
 		FAILED+=("$name")
 		continue
 	fi
+
+	# README and LICENSE are needed for store submission. The local packager always ships
+	# them, so a miss there is an error. The decky CLI decides its own copies and cannot be
+	# exercised from this machine, so for its zips a miss is only a warning.
+	if [[ $USE_DECKY_CLI -eq 0 ]]; then
+		docs_missing=()
+		for req in "$top/README.md" "$top/LICENSE"; do
+			if ! grep -qx -- "$req" <<<"$entries"; then
+				docs_missing+=("$req")
+			fi
+		done
+		if [[ ${#docs_missing[@]} -gt 0 ]]; then
+			err "artifact is missing: ${docs_missing[*]}"
+			FAILED+=("$name")
+			continue
+		fi
+	else
+		for req in "$top/README.md" "$top/LICENSE"; do
+			if ! grep -qx -- "$req" <<<"$entries"; then
+				warn "decky CLI zip has no ${req##*/}; add it before store submission"
+			fi
+		done
+	fi
+
 	entry_count="$(grep -c . <<<"$entries")"
 	log "    layout ok ($entry_count entries)"
 	BUILT+=("${artifact#"$REPO_ROOT/"}")

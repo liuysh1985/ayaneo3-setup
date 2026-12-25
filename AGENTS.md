@@ -115,8 +115,16 @@ scripts/ci-build.sh --clean         # frozen install -> typecheck -> build -> zi
   the store rejects zips missing them.
 - `ci-build.sh` must keep failing loudly. Verified failure paths: type errors, lockfile
   drift (`ERR_PNPM_OUTDATED_LOCKFILE`), and `--skip-install` with no `node_modules`.
-- `--decky-cli` is the Docker-based alternative packager; it needs a running daemon, so the
-  default packager deliberately has no Docker dependency.
+- `--decky-cli` is the container-based alternative packager. It works with **docker or
+  podman**: `common.sh` picks the first engine answering `<engine> ps` (override with
+  `DECKY_CONTAINER_ENGINE`), and `ci-build.sh` passes it as the CLI's `--engine` flag.
+  The decky CLI shells out to the engine binary — no Docker API — so podman needs no
+  daemon, no `podman.socket` and no `DOCKER_HOST`; rootless podman (as shipped on
+  Anatase) works as-is. The default packager deliberately has no container dependency:
+  `backend/` has no native code yet, so a container build only proves plumbing.
+- The `--decky-cli` zip is named from `plugin.json` (`Ayaneo3 System Management.zip`, with
+  a space), not the sanitized directory name. The artifact check reads the zip's own
+  top-level directory instead of assuming one, so both packagers are validated the same way.
 
 ## Working Guidelines
 

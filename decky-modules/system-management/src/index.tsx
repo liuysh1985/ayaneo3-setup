@@ -73,9 +73,9 @@ export default definePlugin(() => {
 
   return {
     // The name shown in various decky menus
-    name: "System Management",
+    name: "Ayaneo3 System Management",
     // The element displayed at the top of your plugin's menu
-    titleView: <>"System Management"</>,
+    titleView: <>"Ayaneo3 System Management"</>,
     // The content of your plugin's menu
     content: <Content />,
     // The icon displayed in the plugin list

@@ -35,6 +35,66 @@ die()  { err "$*"; exit 1; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# Prints a script's leading comment block as its usage text, minus the shebang.
+# Keeps the header comment the single source of truth, so usage cannot drift.
+usage_from_header() {
+	awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$1"
+}
+
+# --- container engine ------------------------------------------------------------
+# The decky CLI has no Docker SDK: src/container_engine.rs shells out to
+# `<engine> build` / `<engine> run` and the engine is chosen with `-e/--engine <name>`.
+# Nothing here speaks the Docker API, so podman needs neither podman.socket nor
+# DOCKER_HOST, and rootless podman works as-is. The CLI's own availability test is
+# `<engine> ps`, so that is the test used below (not `docker info`).
+CONTAINER_CLI=""
+CONTAINER_REASON=""
+
+# Picks docker or podman into CONTAINER_CLI; returns 1 with CONTAINER_REASON set.
+# The first engine that answers `ps` wins. DECKY_CONTAINER_ENGINE forces one and then
+# must work, so a CI job can never change engines by accident.
+detect_container_engine() {
+	CONTAINER_CLI=""
+	CONTAINER_REASON=""
+
+	if [[ -n "${DECKY_CONTAINER_ENGINE:-}" ]]; then
+		if [[ "$DECKY_CONTAINER_ENGINE" != docker && "$DECKY_CONTAINER_ENGINE" != podman ]]; then
+			CONTAINER_REASON="DECKY_CONTAINER_ENGINE must be docker or podman, got '$DECKY_CONTAINER_ENGINE'"
+			return 1
+		fi
+		if ! have "$DECKY_CONTAINER_ENGINE"; then
+			CONTAINER_REASON="DECKY_CONTAINER_ENGINE=$DECKY_CONTAINER_ENGINE, but that program is not on PATH"
+			return 1
+		fi
+		if ! "$DECKY_CONTAINER_ENGINE" ps >/dev/null 2>&1; then
+			CONTAINER_REASON="DECKY_CONTAINER_ENGINE=$DECKY_CONTAINER_ENGINE, but '$DECKY_CONTAINER_ENGINE ps' failed"
+			return 1
+		fi
+		CONTAINER_CLI="$DECKY_CONTAINER_ENGINE"
+		return 0
+	fi
+
+	if have docker && docker ps >/dev/null 2>&1; then
+		CONTAINER_CLI=docker
+		return 0
+	fi
+	if have podman && podman ps >/dev/null 2>&1; then
+		CONTAINER_CLI=podman
+		return 0
+	fi
+
+	if have docker && have podman; then
+		CONTAINER_REASON="docker and podman are both installed, but neither answers 'ps'"
+	elif have docker; then
+		CONTAINER_REASON="docker is installed but 'docker ps' fails; is the daemon running?"
+	elif have podman; then
+		CONTAINER_REASON="podman is installed but 'podman ps' fails"
+	else
+		CONTAINER_REASON="neither docker nor podman is installed"
+	fi
+	return 1
+}
+
 os_kernel() {
 	case "$(uname -s)" in
 	Darwin) echo macos ;;
@@ -88,7 +148,7 @@ json_field() {
 }
 
 # Decky derives plugin directory names from the display name and its own tasks strip
-# spaces, so artifacts do the same: "System Management" -> "System-Management".
+# spaces, so artifacts do the same: "Ayaneo3 System Management" -> "Ayaneo3-System-Management".
 sanitize_name() { printf '%s' "$1" | tr ' ' '-'; }
 
 # True if dir holds at least one (non-hidden) file, optionally excluding one name.

@@ -5,7 +5,7 @@
     "deckpass"  : "ssap",
     "deckkey"   : "-i ${env:HOME}/.ssh/id_rsa",
     "deckdir"   : "/home/deck",
-    "pluginname": "System Management",
+    "pluginname": "Ayaneo3 System Management",
     "python.analysis.extraPaths": [
         "./py_modules"
     ]

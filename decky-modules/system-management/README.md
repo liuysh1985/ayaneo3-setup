@@ -1,4 +1,4 @@
-# System Management
+# Ayaneo3 System Management
 
 A module that can manage local system services, scripts and monitor docker containers.
 
@@ -23,8 +23,11 @@ dist/                # Build output (index.js) — generated, not committed
 
 - Node.js 16.14+ and **pnpm v9** (`npm i -g pnpm@9`). Other major versions break
   plugin-store CI.
-- Docker + the Decky CLI (`.vscode/setup.sh` installs the CLI into `cli/`) only if
-  you want a distributable zip via `decky plugin build`.
+- Docker **or podman** + the Decky CLI (`scripts/dev-setup.sh --with-cli` installs the
+  CLI into `cli/`) only if you want a distributable zip via `decky plugin build`.
+  The engine is auto-detected (`docker` first, then `podman`, both via `<engine> ps`);
+  podman needs no daemon or socket. Containers are unnecessary until `backend/` has
+  real native code.
 
 ## Commands
 
@@ -44,7 +47,8 @@ the repo-level CI script instead of running these by hand:
 ../../scripts/ci-build.sh --plugin system-management --clean
 ```
 
-It writes `out/System-Management-v<version>.zip`, the layout the plugin store expects.
+It writes `out/Ayaneo3-System-Management-v<version>.zip`, the layout the plugin store
+expects (root directory and zip name both derive from `plugin.json`'s `name`).
 
 ## Frontend/backend contract
 

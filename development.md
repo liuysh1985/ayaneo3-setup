@@ -15,6 +15,12 @@ git clone <this-repo> && cd <this-repo>
 # Build, typecheck and package every plugin into decky-modules/<plugin>/out/
 ./scripts/ci-build.sh --clean
 
+# Optional container-packaged zips (--decky-cli): Anatase ships podman, and the decky
+# CLI calls it directly, so no daemon or podman.socket is needed.
+# sudo pacman -S --needed podman
+# ./scripts/ci-build.sh --decky-cli   # pulls ghcr.io/.../holo-base; behind a firewall
+#                                      # a registry mirror may be needed
+
 # Enable sshd so a mac can push built zips to it
 sudo systemctl enable --now sshd
 ```

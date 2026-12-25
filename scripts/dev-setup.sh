@@ -7,11 +7,16 @@
 #
 #   --check      only report what is missing; install nothing (exit 1 if incomplete)
 #   --yes        install without prompting
-#   --with-cli   also download the decky CLI into the plugin's cli/ dir (needs Docker to use)
+#   --with-cli   also download the decky CLI into the plugin's cli/ dir (needs docker or podman)
 #   --cn         install pnpm through the npmmirror registry instead of the default one
 #   --plugin     limit --with-cli to one plugin under decky-modules/
 #
-# An existing HTTPS_PROXY/https_proxy in the environment is honoured as-is.
+# Environment:
+#   HTTPS_PROXY           honoured as-is by curl, npm and pnpm
+#   DECKY_CONTAINER_ENGINE  force "docker" or "podman" instead of auto-detection
+#
+# A container engine is never installed by this script: only --decky-cli needs one, so a
+# missing engine is reported rather than pulled in as a ~100MB surprise.
 
 set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
@@ -33,7 +38,7 @@ while [[ $# -gt 0 ]]; do
 		ONLY_PLUGIN="$2"
 		shift
 		;;
-	-h | --help) sed -n '3,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	-h | --help) usage_from_header "${BASH_SOURCE[0]}"; exit 0 ;;
 	*) die "unknown argument: $1 (see --help)" ;;
 	esac
 	shift
@@ -44,7 +49,6 @@ ARCH="$(arch_name)"
 detect_pkg_manager
 
 MISSING=() # required, will be installed
-OPTIONAL=()
 
 say_need() { MISSING+=("$1"); }
 
@@ -77,7 +81,6 @@ if have bsdtar; then
 	log "    bsdtar ok"
 else
 	warn "bsdtar not found; only needed to deploy zips (provided by libarchive on Arch)."
-	OPTIONAL+=("bsdtar")
 fi
 
 # --- 2. Node.js ----------------------------------------------------------------
@@ -119,15 +122,22 @@ else
 	say_need "pnpm@$PNPM_MAJOR"
 fi
 
-# --- 4. Docker (optional; only for the --decky-cli build path) -------------------
-step "Checking Docker (optional)"
-if ! have docker; then
-	OPTIONAL+=("docker")
-	note "not installed. Only needed for 'ci-build.sh --decky-cli'; the default local build does not use it."
-elif ! docker info >/dev/null 2>&1; then
-	warn "docker is installed but the daemon is unreachable; start it before using --decky-cli."
+# --- 4. container engine (optional; only the --decky-cli path uses one) ----------
+step "Checking container engine (optional)"
+if detect_container_engine; then
+	log "    $CONTAINER_CLI ready"
+	if [[ "$CONTAINER_CLI" == podman ]]; then
+		note "rootless podman is enough; the decky CLI shells out to it, so no podman.socket is needed."
+	fi
 else
-	log "    docker daemon reachable"
+	warn "$CONTAINER_REASON"
+	note "This does not affect the default build; only 'ci-build.sh --decky-cli' uses a container engine."
+	if on_handheld; then
+		note "Install one: sudo pacman -S --needed podman   (Anatase usually ships it already)"
+	else
+		note "Install one: Docker Desktop, or brew install podman"
+	fi
+	note "If both are installed, the first to answer 'ps' wins; force it with DECKY_CONTAINER_ENGINE=docker|podman."
 fi
 
 # --- 5. ssh key for talking to the handheld -------------------------------------
@@ -195,9 +205,11 @@ fi
 
 # --- 6. optional: decky CLI ------------------------------------------------------
 if [[ $WITH_CLI -eq 1 ]]; then
-	step "Installing the decky CLI (builds store-shaped zips; requires Docker)"
-	if ! have docker; then
-		warn "the decky CLI cannot build without Docker."
+	step "Installing the decky CLI (builds store-shaped zips; needs docker or podman)"
+	if ! detect_container_engine; then
+		warn "$CONTAINER_REASON The CLI downloads fine, but 'ci-build.sh --decky-cli' cannot run until an engine answers 'ps'."
+	else
+		log "    build-time engine: $CONTAINER_CLI (ci-build.sh passes --engine $CONTAINER_CLI)"
 	fi
 	case "$KERNEL/$ARCH" in
 	macos/arm64) cli_binary=decky-macOS-arm64 ;;
