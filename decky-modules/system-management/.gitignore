@@ -56,4 +56,11 @@ cli/
 cli/*
 cli/decky
 
+# Vendored python deps: py_modules/requirements.txt is the tracked source of truth,
+# everything else is installed at pack time by scripts/ci-build.sh. Same shape as
+# node_modules + pnpm-lock.yaml. (Ignore the glob, not the directory: a bare
+# `py_modules/` rule would stop git from ever seeing the negation below.)
+py_modules/*
+!py_modules/requirements.txt
+
 .direnv/

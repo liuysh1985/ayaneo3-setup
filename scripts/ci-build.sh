@@ -14,6 +14,10 @@
 #   DECKY_CONTAINER_ENGINE  force "docker" or "podman" for --decky-cli; by default the
 #                           first engine that answers 'ps' is used. podman needs no
 #                           podman.socket, because the CLI shells out to the engine.
+#   DECKY_PYTHON_VERSION    CPython the loader bundles (e.g. 3.14), plus
+#   DECKY_PYTHON_PLATFORM   a wheel platform tag (e.g. manylinux_2_28_x86_64), force
+#                           linux wheels for binary deps in py_modules/. Both must be
+#                           set together. Pure-Python pins need neither.
 #
 # Artifacts land in decky-modules/<plugin>/out/, which is git-ignored. The exit status is
 # non-zero if any plugin fails to build, package, or pass the artifact layout check.
@@ -56,6 +60,68 @@ zip_list() {
 	else
 		die "neither unzip nor bsdtar is available to verify $1"
 	fi
+}
+
+# --- vendored python deps ---------------------------------------------------------
+# Decky appends <plugin_dir>/py_modules to the backend's sys.path, so libraries ship
+# inside the plugin; py_modules/requirements.txt (tracked) is the only inflow.
+
+req_has_entries() {
+	_req="$1/py_modules/requirements.txt"
+	if [[ ! -f "$_req" ]]; then
+		return 1
+	fi
+	# True when at least one non-comment, non-blank line exists.
+	grep -Eqv '^[[:space:]]*(#|$)' "$_req"
+}
+
+# True when py_modules/ holds installed payload, not just the requirements file.
+py_has_payload() {
+	for _f in "$1"/*; do
+		if [[ -e "$_f" ]] && [[ "$(basename "$_f")" != requirements.txt ]]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+# Installs py_modules/requirements.txt into py_modules/ for the plugin. No-op when
+# the file pins nothing. Uses a throwaway venv because both brew's python and Arch's
+# system python are marked externally-managed (PEP 668) and refuse pip installs.
+install_py_deps() {
+	_plugin="$1"
+	if ! req_has_entries "$_plugin"; then
+		note "    no python deps pinned"
+		return 0
+	fi
+
+	_pip_args=()
+	if [[ -n "${DECKY_PYTHON_VERSION:-}" || -n "${DECKY_PYTHON_PLATFORM:-}" ]]; then
+		# Half a target is worse than none: pip would mix the host interpreter in.
+		if [[ -z "${DECKY_PYTHON_VERSION:-}" || -z "${DECKY_PYTHON_PLATFORM:-}" ]]; then
+			die "set both DECKY_PYTHON_VERSION and DECKY_PYTHON_PLATFORM, or neither"
+		fi
+		# pip wants the dotted version stripped: "3.14" -> "314".
+		_pip_args=(--only-binary=:all:
+			--python-version "$(printf '%s' "$DECKY_PYTHON_VERSION" | tr -d '.')"
+			--platform "$DECKY_PYTHON_PLATFORM")
+		note "    targeting cp$(printf '%s' "$DECKY_PYTHON_VERSION" | tr -d '.') / $DECKY_PYTHON_PLATFORM"
+	fi
+
+	have python3 || die "python3 not found; it is needed to vendor py_modules deps"
+	_tmp="$(mktemp -d)"
+	if ! python3 -m venv "$_tmp/venv"; then
+		rm -rf "$_tmp"
+		die "python3 -m venv failed"
+	fi
+	# --no-compile: keep host-versioned __pycache__ out of the zip.
+	if ! "$_tmp/venv/bin/python" -m pip install --quiet --no-compile --upgrade \
+		--target "$_plugin/py_modules" ${_pip_args[@]+"${_pip_args[@]}"} \
+		-r "$_plugin/py_modules/requirements.txt"; then
+		rm -rf "$_tmp"
+		return 1
+	fi
+	rm -rf "$_tmp"
 }
 
 plugin_list=()
@@ -101,6 +167,12 @@ package_local() {
 		rm -f "$_root/defaults.txt"
 	fi
 
+	# Vendored python deps ship as-is: Decky appends <plugin_dir>/py_modules to the
+	# backend's sys.path (decky_loader/plugin/sandboxed_plugin.py).
+	if has_files "$_plugin/py_modules"; then
+		cp -R "$_plugin/py_modules" "$_root/"
+	fi
+
 	# Native backend binaries must be built into backend/out and ship as bin/.
 	if has_files "$_plugin/backend/out"; then
 		mkdir -p "$_root/bin"
@@ -123,10 +195,16 @@ for plugin in "${plugin_list[@]}"; do
 	cd "$plugin"
 
 	if [[ $DO_CLEAN -eq 1 ]]; then
-		log "    [1/5] cleaning dist/ and out/"
+		log "    [1/6] cleaning dist/, out/ and vendored py_modules/"
 		rm -rf dist out
+		if [[ -d py_modules ]]; then
+			# Keep the tracked requirements file and dotfiles (.keep); drop only what
+			# pip installed.
+			find py_modules -mindepth 1 -maxdepth 1 ! -name requirements.txt \
+				! -name '.*' -exec rm -rf {} +
+		fi
 	else
-		log "    [1/5] clean skipped (pass --clean)"
+		log "    [1/6] clean skipped (pass --clean)"
 	fi
 
 	if [[ $SKIP_INSTALL -eq 1 ]]; then
@@ -135,10 +213,15 @@ for plugin in "${plugin_list[@]}"; do
 			FAILED+=("$name")
 			continue
 		fi
-		log "    [2/5] install skipped"
+		if req_has_entries "$plugin" && ! py_has_payload "$plugin/py_modules"; then
+			err "python deps are pinned but py_modules/ is not filled; drop --skip-install"
+			FAILED+=("$name")
+			continue
+		fi
+		log "    [2/6] install skipped"
 	else
 		# --frozen-lockfile is what CI uses: it fails if package.json drifted from the lockfile.
-		log "    [2/5] pnpm install --frozen-lockfile"
+		log "    [2/6] pnpm install --frozen-lockfile"
 		if ! pnpm install --frozen-lockfile; then
 			err "install failed (lockfile drift?)"
 			FAILED+=("$name")
@@ -146,15 +229,24 @@ for plugin in "${plugin_list[@]}"; do
 		fi
 	fi
 
+	# Backend deps are vendored into py_modules/, the only way code reaches the
+	# device's sys.path (the handheld has no usable python of its own; see README).
+	log "    [3/6] python deps -> py_modules/"
+	if ! install_py_deps "$plugin"; then
+		err "pip install of py_modules/requirements.txt failed"
+		FAILED+=("$name")
+		continue
+	fi
+
 	# rollup only warns about type errors and still exits 0, so this gate is not optional.
-	log "    [3/5] typecheck"
+	log "    [4/6] typecheck"
 	if ! pnpm run typecheck; then
 		err "typecheck failed"
 		FAILED+=("$name")
 		continue
 	fi
 
-	log "    [4/5] build"
+	log "    [5/6] build"
 	if ! pnpm run build; then
 		err "build failed"
 		FAILED+=("$name")
@@ -166,7 +258,7 @@ for plugin in "${plugin_list[@]}"; do
 		continue
 	fi
 
-	log "    [5/5] package"
+	log "    [6/6] package"
 	if [[ $USE_DECKY_CLI -eq 1 ]]; then
 		if [[ ! -x cli/decky ]]; then
 			err "cli/decky missing; run scripts/dev-setup.sh --with-cli"
@@ -257,6 +349,24 @@ for plugin in "${plugin_list[@]}"; do
 				warn "decky CLI zip has no ${req##*/}; add it before store submission"
 			fi
 		done
+	fi
+
+	# When deps are pinned, the zip must carry the payload, not just the requirements
+	# file. Same capture-then-match style as above; scanning "$entries" avoids SIGPIPE.
+	if req_has_entries "$plugin"; then
+		py_payload=""
+		while IFS= read -r entry; do
+			rel="${entry#"$top"/py_modules/}"
+			if [[ "$rel" != "$entry" ]] && [[ -n "$rel" ]] && [[ "$rel" != requirements.txt ]]; then
+				py_payload=1
+				break
+			fi
+		done <<<"$entries"
+		if [[ -z "$py_payload" ]]; then
+			err "py_modules/requirements.txt pins deps but the artifact ships no py_modules payload"
+			FAILED+=("$name")
+			continue
+		fi
 	fi
 
 	entry_count="$(grep -c . <<<"$entries")"

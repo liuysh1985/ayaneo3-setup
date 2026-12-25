@@ -1,0 +1,8 @@
+# Pinned python deps for main.py, the lockfile analog for the backend.
+# scripts/ci-build.sh vendors these into py_modules/ (git-ignored) and ships the
+# directory inside the zip; the Decky loader appends <plugin_dir>/py_modules to the
+# backend's sys.path, so these import directly from main.py.
+# Keep the list empty until the backend actually needs a library: pip is only
+# invoked when a non-comment line exists here.
+# Pin exact versions (name==x.y.z); binary deps need DECKY_PYTHON_VERSION /
+# DECKY_PYTHON_PLATFORM at build time, see the module README.

@@ -73,6 +73,13 @@ stale `decky-frontend-lib` 3.x line — ignore it.
 - Adding a backend call means touching three places in sync: the `Plugin` method
   in `main.py`, the `callable<Args, Return>(...)` declaration in `src/index.tsx`,
   and the shared return-shape interface.
+- Python backend deps are **vendored, never installed on-device**: pin them in the plugin's
+  `py_modules/requirements.txt` (the only tracked file there; pip output in `py_modules/` is
+  git-ignored). `ci-build.sh` pip-installs into `py_modules/` through a throwaway venv (brew
+  and Arch pythons are PEP 668 externally-managed) and ships the dir — Decky appends
+  `<plugin>/py_modules` to the backend's sys.path. Binary wheels must target the loader's
+  bundled interpreter (`DECKY_PYTHON_VERSION=3.14` + `DECKY_PYTHON_PLATFORM=manylinux_2_28_x86_64`),
+  never the build machine's python.
 - Confirm `@decky/ui` export names against the installed
   `node_modules/@decky/ui/dist/**/*.d.ts` before importing; several familiar Steam
   UI components do not exist under the name you expect (e.g. it exports `Spinner`,
@@ -93,7 +100,7 @@ repo root itself.
 scripts/dev-setup.sh --check        # report what's missing, install nothing
 scripts/dev-setup.sh                # install it (prompts; --yes to skip)
 scripts/dev-setup.sh --with-cli     # also fetch the decky CLI into the plugin's cli/ dir
-scripts/ci-build.sh --clean         # frozen install -> typecheck -> build -> zip -> verify
+scripts/ci-build.sh --clean         # frozen install -> py deps -> typecheck -> build -> zip -> verify
 ```
 
 - Both must run on **macOS (brew) and Anatase (pacman)**: the mac is the dev box now, the
