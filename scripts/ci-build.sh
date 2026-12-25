@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+# Local CI for the Decky plugins in this repo: what the plugin-store pipeline would do,
+# run on your own machine (macOS or the Ayaneo 3 under Anatase).
+#
+#   scripts/ci-build.sh [--plugin NAME] [--all] [--clean] [--skip-install] [--decky-cli] [-h]
+#
+#   --plugin        build one plugin under decky-modules/
+#   --all           build every plugin found (the default when no --plugin is given)
+#   --clean         remove dist/ and out/ before building
+#   --skip-install  reuse node_modules (still fails if they are absent)
+#   --decky-cli     package with the decky CLI + Docker instead of the local packager
+#
+# Artifacts land in decky-modules/<plugin>/out/, which is git-ignored. The exit status is
+# non-zero if any plugin fails to build, package, or pass the artifact layout check.
+
+set -euo pipefail
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/common.sh"
+
+ONLY_PLUGIN=""
+DO_CLEAN=0
+SKIP_INSTALL=0
+USE_DECKY_CLI=0
+
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+	--plugin)
+		if [[ $# -lt 2 ]]; then die "--plugin needs a name"; fi
+		ONLY_PLUGIN="$2"
+		shift
+		;;
+	--all) ONLY_PLUGIN="" ;;
+	--clean) DO_CLEAN=1 ;;
+	--skip-install) SKIP_INSTALL=1 ;;
+	--decky-cli) USE_DECKY_CLI=1 ;;
+	-h | --help) sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	*) die "unknown argument: $1 (see --help)" ;;
+	esac
+	shift
+done
+
+have pnpm || die "pnpm not found. Run scripts/dev-setup.sh first."
+have node || die "node not found. Run scripts/dev-setup.sh first."
+have zip || die "zip not found; it is needed to produce the store-shaped artifact."
+
+# Lists entry names in a zip, with whichever tool is available.
+zip_list() {
+	if have unzip; then
+		unzip -Z1 "$1"
+	elif have bsdtar; then
+		bsdtar -tf "$1"
+	else
+		die "neither unzip nor bsdtar is available to verify $1"
+	fi
+}
+
+plugin_list=()
+if [[ -n "$ONLY_PLUGIN" ]]; then
+	plugin_list=("$MODULES_DIR/$ONLY_PLUGIN")
+	if [[ ! -f "${plugin_list[0]}/plugin.json" ]]; then
+		die "no plugin.json in ${plugin_list[0]}"
+	fi
+else
+	while IFS= read -r p; do
+		plugin_list+=("$p")
+	done < <(list_plugins)
+fi
+if [[ ${#plugin_list[@]} -eq 0 ]]; then
+	die "no plugins found under $MODULES_DIR"
+fi
+
+BUILT=()
+FAILED=()
+
+# Assembles the layout the plugin store expects from a built plugin directory.
+# Everything lives under one top-level directory named after the plugin.
+package_local() {
+	_plugin="$1"
+	_pkg_name="$2"
+	_version="$3"
+
+	_stage="$(mktemp -d)"
+	_root="$_stage/$_pkg_name"
+	mkdir -p "$_root"
+
+	cp -R "$_plugin/dist" "$_root/"
+	for f in main.py plugin.json package.json README.md LICENSE; do
+		if [[ -f "$_plugin/$f" ]]; then
+			cp "$_plugin/$f" "$_root/"
+		fi
+	done
+
+	# defaults/ contents ship at the plugin's root, per the template's packaging rules
+	# (repo "defaults/themes" -> zip "themes"). defaults.txt is the template's own note.
+	if has_files "$_plugin/defaults" "defaults.txt"; then
+		cp -R "$_plugin/defaults/." "$_root/"
+		rm -f "$_root/defaults.txt"
+	fi
+
+	# Native backend binaries must be built into backend/out and ship as bin/.
+	if has_files "$_plugin/backend/out"; then
+		mkdir -p "$_root/bin"
+		cp -R "$_plugin/backend/out/." "$_root/bin/"
+	fi
+
+	mkdir -p "$_plugin/out"
+	(cd "$_stage" && zip -qrX "$_plugin/out/$_pkg_name-v$_version.zip" "$_pkg_name")
+	rm -rf "$_stage"
+}
+
+for plugin in "${plugin_list[@]}"; do
+	name="$(basename "$plugin")"
+	display="$(json_field "$plugin/plugin.json" name)"
+	version="$(json_field "$plugin/package.json" version)"
+	pkg_name="$(sanitize_name "$display")"
+	artifact="$plugin/out/$pkg_name-v$version.zip"
+
+	step "[$name] v$version"
+	cd "$plugin"
+
+	if [[ $DO_CLEAN -eq 1 ]]; then
+		log "    [1/5] cleaning dist/ and out/"
+		rm -rf dist out
+	else
+		log "    [1/5] clean skipped (pass --clean)"
+	fi
+
+	if [[ $SKIP_INSTALL -eq 1 ]]; then
+		if [[ ! -d node_modules ]]; then
+			err "node_modules is missing; drop --skip-install"
+			FAILED+=("$name")
+			continue
+		fi
+		log "    [2/5] install skipped"
+	else
+		# --frozen-lockfile is what CI uses: it fails if package.json drifted from the lockfile.
+		log "    [2/5] pnpm install --frozen-lockfile"
+		if ! pnpm install --frozen-lockfile; then
+			err "install failed (lockfile drift?)"
+			FAILED+=("$name")
+			continue
+		fi
+	fi
+
+	# rollup only warns about type errors and still exits 0, so this gate is not optional.
+	log "    [3/5] typecheck"
+	if ! pnpm run typecheck; then
+		err "typecheck failed"
+		FAILED+=("$name")
+		continue
+	fi
+
+	log "    [4/5] build"
+	if ! pnpm run build; then
+		err "build failed"
+		FAILED+=("$name")
+		continue
+	fi
+	if [[ ! -f dist/index.js ]]; then
+		err "build produced no dist/index.js"
+		FAILED+=("$name")
+		continue
+	fi
+
+	log "    [5/5] package"
+	if [[ $USE_DECKY_CLI -eq 1 ]]; then
+		if [[ ! -x cli/decky ]]; then
+			err "cli/decky missing; run scripts/dev-setup.sh --with-cli"
+			FAILED+=("$name")
+			continue
+		fi
+		if ! docker info >/dev/null 2>&1; then
+			err "the decky CLI needs a running Docker daemon"
+			FAILED+=("$name")
+			continue
+		fi
+		if ! cli/decky plugin build "$plugin"; then
+			err "decky CLI build failed"
+			FAILED+=("$name")
+			continue
+		fi
+		built=""
+		for z in "$plugin"/out/*.zip; do
+			if [[ -f "$z" ]]; then
+				built="$z"
+				break
+			fi
+		done
+		if [[ -z "$built" ]]; then
+			err "decky CLI produced no zip in out/"
+			FAILED+=("$name")
+			continue
+		fi
+		artifact="$built"
+	else
+		package_local "$plugin" "$pkg_name" "$version"
+	fi
+
+	log "    artifact: ${artifact#"$REPO_ROOT/"}"
+
+	# The store rejects zips missing any of these; catch it here, not at submission.
+	# The listing is captured once: piping zip_list into `grep -q` would let grep exit at
+	# the first match, SIGPIPE the listing command, and make pipefail report a false miss.
+	entries="$(zip_list "$artifact")"
+	missing=()
+	for req in "$pkg_name/dist/index.js" "$pkg_name/plugin.json" "$pkg_name/package.json" \
+		"$pkg_name/main.py" "$pkg_name/README.md" "$pkg_name/LICENSE"; do
+		if ! grep -qx -- "$req" <<<"$entries"; then
+			missing+=("$req")
+		fi
+	done
+	if [[ ${#missing[@]} -gt 0 ]]; then
+		err "artifact is missing: ${missing[*]}"
+		FAILED+=("$name")
+		continue
+	fi
+	entry_count="$(grep -c . <<<"$entries")"
+	log "    layout ok ($entry_count entries)"
+	BUILT+=("${artifact#"$REPO_ROOT/"}")
+done
+
+step "Summary"
+if [[ ${#BUILT[@]} -gt 0 ]]; then
+	for b in "${BUILT[@]}"; do
+		log "    built: $b"
+	done
+fi
+if [[ ${#FAILED[@]} -gt 0 ]]; then
+	err "failed: ${FAILED[*]}"
+	exit 1
+fi
+log "    ${#BUILT[@]} plugin(s) built and verified."

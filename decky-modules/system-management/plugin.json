@@ -1,0 +1,11 @@
+{
+  "name": "System Management",
+  "author": "Victor Lau <87752122@qq.com>",
+  "flags": ["debug", "_root"],
+  "api_version": 1,
+  "publish": {
+    "tags": ["system", "services", "docker", "tools"],
+    "description": "Manage local system services and scripts, and monitor Docker containers.",
+    "image": "https://opengraph.githubassets.com/1/SteamDeckHomebrew/PluginLoader"
+  }
+}
